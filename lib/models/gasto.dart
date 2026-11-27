@@ -19,11 +19,11 @@ class Gasto {
 
   factory Gasto.fromMap(Map<String, dynamic> map) {
     return Gasto(
-      id: map['id'],
-      valor: map['valor'],
-      nome: map['nome'],
-      categoria: map['categoria'],
-      data: DateTime.parse(map['data']),
+      id: map['id'] as String?,
+      valor: (map['valor'] as num?)?.toDouble() ?? 0.0,
+      nome: (map['nome'] ?? '') as String,
+      categoria: (map['categoria'] ?? 'Outros') as String,
+      data: DateTime.tryParse(map['data'] as String? ?? '') ?? DateTime.now(),
       tipo: TipoGasto.values.firstWhere(
         (e) => e.name == map['tipo'],
         orElse: () => TipoGasto.despesa,

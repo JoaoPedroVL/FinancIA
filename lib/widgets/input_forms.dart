@@ -416,9 +416,7 @@ class _AddGastoBottomSheetState extends State<AddGastoBottomSheet> {
   }
 
   Future<void> _salvar() async {
-    debugPrint('AddGastoBottomSheet._salvar: started');
     if (!_formKey.currentState!.validate()) {
-      debugPrint('AddGastoBottomSheet._salvar: validation failed');
       return;
     }
 
@@ -435,9 +433,7 @@ class _AddGastoBottomSheetState extends State<AddGastoBottomSheet> {
     );
 
     try {
-      debugPrint('AddGastoBottomSheet._salvar: calling onSalvar');
       await widget.onSalvar(gasto);
-      debugPrint('AddGastoBottomSheet._salvar: onSalvar returned');
       if (!mounted) return;
       final messenger = ScaffoldMessenger.of(context);
       Navigator.pop(context);
@@ -452,7 +448,6 @@ class _AddGastoBottomSheetState extends State<AddGastoBottomSheet> {
         ),
       );
     } catch (e) {
-      debugPrint('AddGastoBottomSheet._salvar: error $e');
       if (!mounted) return;
       setState(() => _isLoading = false);
       AppSnackBar.show(

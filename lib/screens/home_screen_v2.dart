@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/gasto.dart';
+import '../models/orcamento.dart';
 import '../providers/financas_provider.dart';
 import '../theme/app_tokens.dart';
 import '../utils/formatters.dart';
+import '../utils/date_range.dart';
 import '../widgets/charts.dart';
+import '../widgets/forms_extras.dart';
 import '../widgets/gasto_tile.dart';
 import '../widgets/input_forms.dart';
 import '../widgets/app_components.dart';
@@ -24,6 +27,8 @@ class _HomeScreenV2State extends State<HomeScreenV2> {
   _PeriodoPreset _preset = _PeriodoPreset.mesAtual;
   bool _mostrarGrafico = true;
   int _filtro = 0;
+  final _buscaController = TextEditingController();
+  String? _categoriaFiltro;
 
   @override
   void initState() {
@@ -31,6 +36,12 @@ class _HomeScreenV2State extends State<HomeScreenV2> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<FinancasProvider>().carregarDados();
     });
+  }
+
+  @override
+  void dispose() {
+    _buscaController.dispose();
+    super.dispose();
   }
 
   @override
@@ -53,7 +64,7 @@ class _HomeScreenV2State extends State<HomeScreenV2> {
           final totalInvestimentos =
               investimentosPeriodo.fold(0.0, (s, g) => s + g.valor);
           final saldo = totalReceitas - totalDespesas;
-          final dias = _periodoFim.difference(_periodoInicio).inDays + 1;
+          final dias = diasNoPeriodo(_periodoInicio, _periodoFim);
           final mediaDiaria = dias > 0 ? totalDespesas / dias : 0.0;
 
           return CustomScrollView(
@@ -233,6 +244,14 @@ class _HomeScreenV2State extends State<HomeScreenV2> {
                 ),
               ),
 
+              // Orçamentos por categoria (mês atual)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+                  child: _buildOrcamentosSection(context, provider),
+                ),
+              ),
+
               // Conteúdo principal
               SliverToBoxAdapter(
                 child: Padding(
@@ -326,7 +345,7 @@ class _HomeScreenV2State extends State<HomeScreenV2> {
     }
 
     // Preenche os dias sem gasto para manter a linha contínua em períodos curtos
-    final dias = _periodoFim.difference(_periodoInicio).inDays + 1;
+    final dias = diasNoPeriodo(_periodoInicio, _periodoFim);
     if (dias <= 92) {
       for (var i = 0; i < dias; i++) {
         final dia = _periodoInicio.startOfDay.add(Duration(days: i));
@@ -338,6 +357,8 @@ class _HomeScreenV2State extends State<HomeScreenV2> {
   }
 
   Widget _buildListaSection(BuildContext context, FinancasProvider provider) {
+    final colorScheme = Theme.of(context).colorScheme;
+
     return Column(
       key: const ValueKey('list'),
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -348,7 +369,7 @@ class _HomeScreenV2State extends State<HomeScreenV2> {
               'Lançamentos',
               style: AppTokens.titleMedium.copyWith(
                 fontWeight: FontWeight.w700,
-                color: Theme.of(context).colorScheme.onSurface,
+                color: colorScheme.onSurface,
               ),
             ),
             const Spacer(),
@@ -361,33 +382,475 @@ class _HomeScreenV2State extends State<HomeScreenV2> {
         const SizedBox(height: AppTokens.space3),
         Consumer<FinancasProvider>(
           builder: (context, provider, _) {
-            final gastosFiltrados =
+            final gastosPeriodo =
                 provider.getGastosPorPeriodo(_periodoInicio, _periodoFim);
 
             List<Gasto> listaFiltrada;
             switch (_filtro) {
               case 1:
-                listaFiltrada = gastosFiltrados
+                listaFiltrada = gastosPeriodo
                     .where((g) => g.tipo == TipoGasto.despesa)
                     .toList();
                 break;
               case 2:
-                listaFiltrada = gastosFiltrados
+                listaFiltrada = gastosPeriodo
                     .where((g) => g.tipo == TipoGasto.receita)
                     .toList();
                 break;
               default:
-                listaFiltrada = gastosFiltrados;
+                listaFiltrada = gastosPeriodo;
             }
 
-            return GastosGroupedList(
-              gastos: listaFiltrada,
-              onTap: (gasto) => _editarGasto(gasto),
-              onDelete: (gasto) => provider.removerGasto(gasto.id),
+            final categorias = listaFiltrada
+                .map((g) => g.categoria)
+                .where((c) => c.trim().isNotEmpty)
+                .toSet()
+                .toList()
+              ..sort();
+
+            final termo = _normalizar(_buscaController.text.trim());
+            final listaComBusca = listaFiltrada.where((gasto) {
+              final combinaBusca = termo.isEmpty ||
+                  _normalizar(gasto.nome).contains(termo) ||
+                  _normalizar(gasto.categoria).contains(termo);
+              final combinaCategoria = _categoriaFiltro == null ||
+                  gasto.categoria == _categoriaFiltro;
+              return combinaBusca && combinaCategoria;
+            }).toList();
+
+            final filtrando =
+                termo.isNotEmpty || _categoriaFiltro != null;
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: _buscaController,
+                  onChanged: (_) => setState(() {}),
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    hintText: 'Buscar por descrição ou categoria',
+                    hintStyle: AppTokens.bodyMedium.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                    prefixIcon: Icon(
+                      Icons.search_rounded,
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                    suffixIcon: _buscaController.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Limpar busca',
+                            icon: const Icon(Icons.close_rounded),
+                            onPressed: () {
+                              _buscaController.clear();
+                              setState(() {});
+                            },
+                          ),
+                    filled: true,
+                    fillColor: colorScheme.surfaceContainerHighest
+                        .withValues(alpha: 0.55),
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: AppTokens.space4,
+                      vertical: AppTokens.space3,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius:
+                          BorderRadius.circular(AppTokens.radiusFull),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                ),
+                if (categorias.isNotEmpty) ...[
+                  const SizedBox(height: AppTokens.space2),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _CategoriaChip(
+                          label: 'Todas',
+                          selecionado: _categoriaFiltro == null,
+                          onTap: () =>
+                              setState(() => _categoriaFiltro = null),
+                        ),
+                        for (final categoria in categorias)
+                          _CategoriaChip(
+                            label: categoria,
+                            selecionado: _categoriaFiltro == categoria,
+                            onTap: () => setState(
+                              () => _categoriaFiltro =
+                                  _categoriaFiltro == categoria
+                                      ? null
+                                      : categoria,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: AppTokens.space3),
+                if (listaComBusca.isEmpty && filtrando)
+                  AppCard(
+                    child: EmptyState(
+                      icone: Icons.search_off_rounded,
+                      titulo: 'Nada encontrado',
+                      mensagem:
+                          'Nenhum lançamento combina com os filtros atuais.',
+                      acaoTexto: 'Limpar filtros',
+                      acaoIcone: Icons.filter_alt_off_rounded,
+                      onAcao: () => setState(() {
+                        _buscaController.clear();
+                        _categoriaFiltro = null;
+                      }),
+                    ),
+                  )
+                else
+                  GastosGroupedList(
+                    gastos: listaComBusca,
+                    onTap: (gasto) => _editarGasto(gasto),
+                    onDelete: (gasto) => provider.removerGasto(gasto.id),
+                  ),
+              ],
             );
           },
         ),
       ],
+    );
+  }
+
+  // ================= ORÇAMENTOS =================
+
+  static const List<String> _categoriasDespesaBase = [
+    'Alimentação',
+    'Transporte',
+    'Moradia',
+    'Saúde',
+    'Educação',
+    'Lazer',
+    'Compras',
+    'Serviços',
+    'Outros',
+  ];
+
+  Widget _buildOrcamentosSection(
+    BuildContext context,
+    FinancasProvider provider,
+  ) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final orcamentos = provider.orcamentos;
+    final gastosMes = provider.gastosPorCategoriaNoMes();
+
+    if (orcamentos.isEmpty) {
+      return AppCard(
+        padding: const EdgeInsets.all(AppTokens.space4),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(AppTokens.space2),
+              decoration: BoxDecoration(
+                color: colorScheme.primaryContainer,
+                borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+              ),
+              child: Icon(
+                Icons.pie_chart_outline_rounded,
+                size: 20,
+                color: colorScheme.onPrimaryContainer,
+              ),
+            ),
+            const SizedBox(width: AppTokens.space3),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Orçamentos do mês',
+                    style: AppTokens.titleSmall.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: colorScheme.onSurface,
+                    ),
+                  ),
+                  Text(
+                    'Defina limites por categoria',
+                    style: AppTokens.bodySmall.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            TextButton(
+              onPressed: () => _abrirFormOrcamento(context, provider),
+              child: const Text('Criar'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final ordenados = List<Orcamento>.from(orcamentos)
+      ..sort((a, b) {
+        final pa = gastosMes[a.categoria] ?? 0;
+        final pb = gastosMes[b.categoria] ?? 0;
+        return (pb / (b.limite <= 0 ? 1 : b.limite))
+            .compareTo(pa / (a.limite <= 0 ? 1 : a.limite));
+      });
+    final visiveis = ordenados.take(3).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SectionHeader(
+          titulo: 'Orçamentos do mês',
+          subtitulo: AppFormatters.formatMonth(DateTime.now()),
+          acao: TextButton(
+            onPressed: () => _mostrarOrcamentos(context, provider),
+            child: const Text('Gerenciar'),
+          ),
+        ),
+        const SizedBox(height: AppTokens.space2),
+        AppCard(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppTokens.space4,
+            vertical: AppTokens.space2,
+          ),
+          child: Column(
+            children: [
+              for (var i = 0; i < visiveis.length; i++) ...[
+                _OrcamentoLinha(
+                  orcamento: visiveis[i],
+                  gasto: gastosMes[visiveis[i].categoria] ?? 0,
+                  onTap: () => _abrirFormOrcamento(
+                    context,
+                    provider,
+                    orcamento: visiveis[i],
+                  ),
+                ),
+                if (i < visiveis.length - 1)
+                  Divider(
+                    height: 1,
+                    color: colorScheme.outlineVariant.withValues(alpha: 0.6),
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _abrirFormOrcamento(
+    BuildContext context,
+    FinancasProvider provider, {
+    Orcamento? orcamento,
+  }) {
+    final jaOrcadas = provider.orcamentos.map((o) => o.categoria).toSet();
+    final categorias = <String>{
+      ..._categoriasDespesaBase,
+      ...provider.gastos
+          .where((g) => g.tipo == TipoGasto.despesa)
+          .map((g) => g.categoria),
+    }.where((c) => c.trim().isNotEmpty).toList()
+      ..sort();
+
+    final disponiveis = orcamento == null
+        ? categorias.where((c) => !jaOrcadas.contains(c)).toList()
+        : categorias;
+
+    if (disponiveis.isEmpty) {
+      AppSnackBar.show(
+        context,
+        mensagem: 'Todas as categorias já têm um orçamento definido.',
+        tipo: SnackBarType.info,
+      );
+      return;
+    }
+
+    AddOrcamentoBottomSheet.show(
+      context,
+      orcamento: orcamento,
+      categorias: disponiveis,
+      onSalvar: (novo) => orcamento == null
+          ? provider.adicionarOrcamento(novo)
+          : provider.atualizarOrcamento(novo),
+    );
+  }
+
+  void _mostrarOrcamentos(
+    BuildContext context,
+    FinancasProvider provider,
+  ) {
+    final gastosMes = provider.gastosPorCategoriaNoMes();
+    final screenContext = context;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        return Consumer<FinancasProvider>(
+          builder: (context, provider, _) {
+            final colorScheme = Theme.of(context).colorScheme;
+            final orcamentos = provider.orcamentos;
+
+            return Container(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(context).size.height * 0.75,
+              ),
+              decoration: BoxDecoration(
+                color: colorScheme.surface,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(AppTokens.radius2xl),
+                ),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(AppTokens.space5),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Orçamentos do mês',
+                            style: AppTokens.headlineSmall.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: colorScheme.onSurface,
+                            ),
+                          ),
+                        ),
+                        FilledButton.tonalIcon(
+                          onPressed: () {
+                            Navigator.pop(sheetContext);
+                            _abrirFormOrcamento(screenContext, provider);
+                          },
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text('Novo'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Flexible(
+                    child: orcamentos.isEmpty
+                        ? Padding(
+                            padding: const EdgeInsets.fromLTRB(
+                              20,
+                              0,
+                              20,
+                              32,
+                            ),
+                            child: EmptyState(
+                              icone: Icons.pie_chart_outline_rounded,
+                              titulo: 'Nenhum orçamento',
+                              mensagem:
+                                  'Crie limites mensais para controlar seus gastos por categoria.',
+                              acaoTexto: 'Criar orçamento',
+                              acaoIcone: Icons.add_rounded,
+                              onAcao: () {
+                                Navigator.pop(sheetContext);
+                                _abrirFormOrcamento(screenContext, provider);
+                              },
+                            ),
+                          )
+                        : ListView(
+                            shrinkWrap: true,
+                            padding: const EdgeInsets.fromLTRB(
+                              20,
+                              0,
+                              20,
+                              24,
+                            ),
+                            children: [
+                              for (final orcamento in orcamentos) ...[
+                                Dismissible(
+                                  key: ValueKey(orcamento.id),
+                                  direction: DismissDirection.endToStart,
+                                  background: Container(
+                                    alignment: Alignment.centerRight,
+                                    padding: const EdgeInsets.only(
+                                      right: AppTokens.space5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: colorScheme.errorContainer,
+                                      borderRadius: BorderRadius.circular(
+                                        AppTokens.radiusXl,
+                                      ),
+                                    ),
+                                    child: Icon(
+                                      Icons.delete_outline_rounded,
+                                      color: colorScheme.onErrorContainer,
+                                    ),
+                                  ),
+                                  confirmDismiss: (_) async {
+                                    return await ConfirmationDialog.show(
+                                      context,
+                                      titulo: 'Remover orçamento?',
+                                      mensagem:
+                                          'O limite de "${orcamento.categoria}" será removido.',
+                                      textoConfirmar: 'Remover',
+                                      textoCancelar: 'Cancelar',
+                                      isDestructive: true,
+                                    );
+                                  },
+                                  onDismissed: (_) =>
+                                      provider.removerOrcamento(orcamento.id),
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(
+                                      bottom: AppTokens.space2,
+                                    ),
+                                    child: Material(
+                                      color: colorScheme.surface,
+                                      borderRadius: BorderRadius.circular(
+                                        AppTokens.radiusXl,
+                                      ),
+                                      child: InkWell(
+                                        borderRadius: BorderRadius.circular(
+                                          AppTokens.radiusXl,
+                                        ),
+                                        onTap: () {
+                                          Navigator.pop(sheetContext);
+                                          _abrirFormOrcamento(
+                                            screenContext,
+                                            provider,
+                                            orcamento: orcamento,
+                                          );
+                                        },
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: AppTokens.space4,
+                                            vertical: AppTokens.space3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            borderRadius: BorderRadius.circular(
+                                              AppTokens.radiusXl,
+                                            ),
+                                            border: Border.all(
+                                              color:
+                                                  colorScheme.outlineVariant,
+                                            ),
+                                          ),
+                                          child: _OrcamentoLinha(
+                                            orcamento: orcamento,
+                                            gasto: gastosMes[
+                                                    orcamento.categoria] ??
+                                                0,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
     );
   }
 
@@ -501,8 +964,17 @@ class _HomeScreenV2State extends State<HomeScreenV2> {
 
   void _aplicarPreset(_PeriodoPreset preset) {
     final hoje = DateTime.now();
+
+    // O período personalizado depende do seletor: só marcamos o chip depois
+    // que o usuário confirmar uma data (evita ficar "Personalizado" sem efeito).
+    if (preset == _PeriodoPreset.personalizado) {
+      _selecionarPeriodo();
+      return;
+    }
+
     setState(() {
       _preset = preset;
+      _categoriaFiltro = null;
       switch (preset) {
         case _PeriodoPreset.mesAtual:
           _periodoInicio = hoje.startOfMonth;
@@ -517,7 +989,6 @@ class _HomeScreenV2State extends State<HomeScreenV2> {
           _periodoFim = hoje.endOfYear;
           break;
         case _PeriodoPreset.personalizado:
-          _selecionarPeriodo();
           break;
       }
     });
@@ -544,6 +1015,7 @@ class _HomeScreenV2State extends State<HomeScreenV2> {
         _preset = _PeriodoPreset.personalizado;
         _periodoInicio = picked.start;
         _periodoFim = picked.end;
+        _categoriaFiltro = null;
       });
     }
   }
@@ -613,6 +1085,196 @@ class _PeriodoChips extends StatelessWidget {
       ),
     );
   }
+}
+
+class _CategoriaChip extends StatelessWidget {
+  final String label;
+  final bool selecionado;
+  final VoidCallback onTap;
+
+  const _CategoriaChip({
+    required this.label,
+    required this.selecionado,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Padding(
+      padding: const EdgeInsets.only(right: AppTokens.space2),
+      child: Material(
+        color: selecionado
+            ? colorScheme.primary
+            : colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(AppTokens.radiusFull),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppTokens.radiusFull),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppTokens.space3,
+              vertical: 6,
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: selecionado
+                    ? colorScheme.onPrimary
+                    : colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _OrcamentoLinha extends StatelessWidget {
+  final Orcamento orcamento;
+  final double gasto;
+  final VoidCallback? onTap;
+
+  const _OrcamentoLinha({
+    required this.orcamento,
+    required this.gasto,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final limite = orcamento.limite <= 0 ? 1.0 : orcamento.limite;
+    final percentual = gasto / limite;
+    final cor = percentual >= 1
+        ? colorScheme.error
+        : percentual >= 0.8
+            ? AppTokens.warning600
+            : colorScheme.primary;
+    final restante = orcamento.limite - gasto;
+
+    final conteudo = Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppTokens.space3),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  orcamento.categoria,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTokens.titleSmall.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: colorScheme.onSurface,
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppTokens.space2),
+              Text(
+                '${AppFormatters.formatCurrency(gasto)} de ${AppFormatters.formatCurrency(orcamento.limite)}',
+                style: AppTokens.bodySmall.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                  fontSize: 11.5,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppTokens.space2),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(AppTokens.radiusFull),
+            child: LinearProgressIndicator(
+              value: percentual.clamp(0.0, 1.0),
+              minHeight: 6,
+              backgroundColor: cor.withValues(alpha: 0.14),
+              valueColor: AlwaysStoppedAnimation<Color>(cor),
+            ),
+          ),
+          const SizedBox(height: AppTokens.space1),
+          Row(
+            children: [
+              Icon(
+                percentual >= 1
+                    ? Icons.error_outline_rounded
+                    : percentual >= 0.8
+                        ? Icons.warning_amber_rounded
+                        : Icons.check_circle_outline_rounded,
+                size: 13,
+                color: cor,
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  percentual >= 1
+                      ? 'Excedido em ${AppFormatters.formatCurrency(-restante)}'
+                      : restante <= 0
+                          ? 'Limite atingido'
+                          : 'Restam ${AppFormatters.formatCurrency(restante)}',
+                  style: AppTokens.labelSmall.copyWith(
+                    color: cor,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Text(
+                '${(percentual * 100).clamp(0, 999).toStringAsFixed(0)}%',
+                style: AppTokens.labelSmall.copyWith(
+                  color: cor,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    if (onTap == null) return conteudo;
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+      child: conteudo,
+    );
+  }
+}
+
+String _normalizar(String texto) {
+  const mapa = {
+    'á': 'a',
+    'à': 'a',
+    'â': 'a',
+    'ã': 'a',
+    'ä': 'a',
+    'é': 'e',
+    'è': 'e',
+    'ê': 'e',
+    'ë': 'e',
+    'í': 'i',
+    'ì': 'i',
+    'î': 'i',
+    'ï': 'i',
+    'ó': 'o',
+    'ò': 'o',
+    'ô': 'o',
+    'õ': 'o',
+    'ö': 'o',
+    'ú': 'u',
+    'ù': 'u',
+    'û': 'u',
+    'ü': 'u',
+    'ç': 'c',
+  };
+  var resultado = texto.toLowerCase();
+  mapa.forEach((original, semAcento) {
+    resultado = resultado.replaceAll(original, semAcento);
+  });
+  return resultado;
 }
 
 class _ListaFiltro extends StatelessWidget {

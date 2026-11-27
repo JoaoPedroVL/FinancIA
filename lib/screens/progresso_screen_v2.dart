@@ -5,6 +5,7 @@ import '../models/meta.dart';
 import '../providers/financas_provider.dart';
 import '../theme/app_tokens.dart';
 import '../utils/formatters.dart';
+import '../utils/date_range.dart';
 import '../widgets/charts.dart';
 import '../widgets/input_forms.dart';
 import '../widgets/app_components.dart';
@@ -514,7 +515,7 @@ class _ProgressoScreenV2State extends State<ProgressoScreenV2> with SingleTicker
       valores.add(valor);
     }
 
-    final dias = meta.dataFim.difference(meta.dataInicio).inDays + 1;
+    final dias = diasNoPeriodo(meta.dataInicio, meta.dataFim);
 
     if (dias <= 35) {
       // Agrupa por semana
@@ -652,8 +653,13 @@ class _ProgressoScreenV2State extends State<ProgressoScreenV2> with SingleTicker
         .where((g) => g.tipo == TipoGasto.receita)
         .fold(0.0, (s, g) => s + g.valor);
     final saldo = totalReceitas - totalDespesas;
-    final gastoDiarioMedio = meta.diasRestantes > 0 ? (totalDespesas / (meta.dataFim.difference(meta.dataInicio).inDays + 1)).toDouble() : 0.0;
-    final projetado = (gastoDiarioMedio * (meta.dataFim.difference(meta.dataInicio).inDays + 1)).toDouble();
+    final diasPeriodo = diasNoPeriodo(meta.dataInicio, meta.dataFim);
+    final diasCorridos = diasDecorridos(meta.dataInicio, meta.dataFim);
+    final gastoDiarioMedio = totalDespesas / diasCorridos;
+    final projetado = gastoDiarioMedio * diasPeriodo;
+    final percentualSobreMeta = meta.valor > 0
+        ? ((totalDespesas / meta.valor - 1) * 100)
+        : 0.0;
 
     return Container(
       padding: EdgeInsets.all(AppTokens.space5),
@@ -698,7 +704,7 @@ class _ProgressoScreenV2State extends State<ProgressoScreenV2> with SingleTicker
                     value: AppFormatters.formatCurrency(totalDespesas),
                     icone: Icons.receipt_long_rounded,
                     cor: colorScheme.error,
-                    trend: passouMeta ? '+${AppFormatters.formatCurrencyCompact(((totalDespesas / meta.valor - 1) * 100).toDouble())}%' : null,
+                    trend: passouMeta ? '+${percentualSobreMeta.toStringAsFixed(0)}%' : null,
                     isPositiveTrend: false,
                   ),
                   MetricCard(
@@ -826,13 +832,169 @@ class _ProgressoScreenV2State extends State<ProgressoScreenV2> with SingleTicker
               child: Padding(
                 padding: EdgeInsets.only(top: AppTokens.space3),
                 child: TextButton(
-                  onPressed: () {},
+                  onPressed: () => _mostrarTodasMetas(context, provider),
                   child: Text('Ver todas as ${metas.length} metas'),
                 ),
               ),
             ),
         ],
       ),
+    );
+  }
+
+  void _mostrarTodasMetas(BuildContext context, FinancasProvider provider) {
+    final screenContext = context;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        return Consumer<FinancasProvider>(
+          builder: (context, provider, _) {
+            final colorScheme = Theme.of(context).colorScheme;
+            final metas = provider.metas;
+
+            return Container(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(context).size.height * 0.8,
+              ),
+              decoration: BoxDecoration(
+                color: colorScheme.surface,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(AppTokens.radius2xl),
+                ),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(AppTokens.space5),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Todas as metas',
+                            style: AppTokens.headlineSmall.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: colorScheme.onSurface,
+                            ),
+                          ),
+                        ),
+                        FilledButton.tonalIcon(
+                          onPressed: () {
+                            Navigator.pop(sheetContext);
+                            AddMetaBottomSheet.show(
+                              screenContext,
+                              onSalvar: (meta) => provider.adicionarMeta(meta),
+                            );
+                          },
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text('Nova'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Flexible(
+                    child: metas.isEmpty
+                        ? Padding(
+                            padding: const EdgeInsets.fromLTRB(
+                              20,
+                              0,
+                              20,
+                              32,
+                            ),
+                            child: EmptyState(
+                              icone: Icons.flag_outlined,
+                              titulo: 'Nenhuma meta',
+                              mensagem:
+                                  'Crie uma meta para acompanhar seus limites de gasto.',
+                              acaoTexto: 'Criar meta',
+                              acaoIcone: Icons.add_rounded,
+                              onAcao: () {
+                                Navigator.pop(sheetContext);
+                                AddMetaBottomSheet.show(
+                                  screenContext,
+                                  onSalvar: (meta) =>
+                                      provider.adicionarMeta(meta),
+                                );
+                              },
+                            ),
+                          )
+                        : ListView.separated(
+                            shrinkWrap: true,
+                            padding: const EdgeInsets.fromLTRB(
+                              20,
+                              0,
+                              20,
+                              24,
+                            ),
+                            itemCount: metas.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: AppTokens.space2),
+                            itemBuilder: (context, index) {
+                              final meta = metas[index];
+                              final gastos = provider.getGastosPorPeriodo(
+                                meta.dataInicio,
+                                meta.dataFim,
+                              );
+                              final total = gastos
+                                  .where((g) => g.tipo == TipoGasto.despesa)
+                                  .fold(0.0, (s, g) => s + g.valor);
+                              final cumpriu = total <= meta.valor;
+
+                              return _MetaGerenciarTile(
+                                meta: meta,
+                                total: total,
+                                cumpriu: cumpriu,
+                                onTap: () {
+                                  Navigator.pop(sheetContext);
+                                  _mostrarDetalhesMetaAntiga(
+                                    screenContext,
+                                    meta,
+                                    total,
+                                    cumpriu,
+                                  );
+                                },
+                                onAtivar: meta.ativa
+                                    ? null
+                                    : () async {
+                                        await provider.definirMetaAtiva(meta.id);
+                                      },
+                                onEditar: () {
+                                  Navigator.pop(sheetContext);
+                                  AddMetaBottomSheet.show(
+                                    screenContext,
+                                    meta: meta,
+                                    onSalvar: (m) =>
+                                        provider.atualizarMeta(m),
+                                  );
+                                },
+                                onExcluir: () async {
+                                  final confirmou =
+                                      await ConfirmationDialog.show(
+                                    context,
+                                    titulo: 'Excluir esta meta?',
+                                    mensagem:
+                                        '"${meta.nome}" será removida permanentemente.',
+                                    textoConfirmar: 'Excluir',
+                                    textoCancelar: 'Cancelar',
+                                    isDestructive: true,
+                                  );
+                                  if (confirmou == true) {
+                                    await provider.removerMeta(meta.id);
+                                  }
+                                },
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
     );
   }
 
@@ -982,6 +1144,7 @@ class _ProgressoScreenV2State extends State<ProgressoScreenV2> with SingleTicker
 
   void _mostrarDetalhesMetaAntiga(BuildContext context, Meta meta, double total, bool cumpriu) {
     final colorScheme = Theme.of(context).colorScheme;
+    final provider = context.read<FinancasProvider>();
     
     showModalBottomSheet(
       context: context,
@@ -1060,6 +1223,79 @@ class _ProgressoScreenV2State extends State<ProgressoScreenV2> with SingleTicker
                 color: colorScheme.onSurfaceVariant,
               ),
               textAlign: TextAlign.center,
+            ),
+            SizedBox(height: AppTokens.space5),
+            Row(
+              children: [
+                if (!meta.ativa) ...[
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed: () async {
+                        await provider.definirMetaAtiva(meta.id);
+                        if (context.mounted) {
+                          Navigator.pop(context);
+                          AppSnackBar.show(
+                            context,
+                            mensagem: '"${meta.nome}" agora é a meta ativa',
+                            tipo: SnackBarType.sucesso,
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.flag_rounded, size: 18),
+                      label: const Text('Tornar ativa'),
+                    ),
+                  ),
+                  SizedBox(width: AppTokens.space3),
+                ],
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(context);
+                      AddMetaBottomSheet.show(
+                        context,
+                        meta: meta,
+                        onSalvar: (m) => provider.atualizarMeta(m),
+                      );
+                    },
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                    label: const Text('Editar'),
+                  ),
+                ),
+              ],
+            ),
+            TextButton.icon(
+              onPressed: () async {
+                final confirmou = await ConfirmationDialog.show(
+                  context,
+                  titulo: 'Excluir esta meta?',
+                  mensagem: '"${meta.nome}" será removida permanentemente.',
+                  textoConfirmar: 'Excluir',
+                  textoCancelar: 'Cancelar',
+                  isDestructive: true,
+                );
+                if (confirmou == true) {
+                  await provider.removerMeta(meta.id);
+                  if (context.mounted) {
+                    Navigator.pop(context);
+                    AppSnackBar.show(
+                      context,
+                      mensagem: 'Meta excluída',
+                      tipo: SnackBarType.sucesso,
+                      acaoTexto: 'Desfazer',
+                      onAcao: () => provider.adicionarMeta(meta),
+                    );
+                  }
+                }
+              },
+              icon: Icon(
+                Icons.delete_outline_rounded,
+                size: 18,
+                color: colorScheme.error,
+              ),
+              label: Text(
+                'Excluir meta',
+                style: TextStyle(color: colorScheme.error),
+              ),
             ),
           ],
         ),
@@ -1271,6 +1507,154 @@ class _HistoricoMetaCard extends StatelessWidget {
               ],
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MetaGerenciarTile extends StatelessWidget {
+  final Meta meta;
+  final double total;
+  final bool cumpriu;
+  final VoidCallback onTap;
+  final VoidCallback? onAtivar;
+  final VoidCallback onEditar;
+  final VoidCallback onExcluir;
+
+  const _MetaGerenciarTile({
+    required this.meta,
+    required this.total,
+    required this.cumpriu,
+    required this.onTap,
+    required this.onAtivar,
+    required this.onEditar,
+    required this.onExcluir,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final corStatus = cumpriu ? colorScheme.secondary : colorScheme.error;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: colorScheme.surface,
+        borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+        border: Border.all(
+          color: meta.ativa
+              ? colorScheme.primary.withValues(alpha: 0.6)
+              : colorScheme.outlineVariant,
+          width: meta.ativa ? 1.4 : 1,
+        ),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppTokens.radiusXl),
+        child: Padding(
+          padding: const EdgeInsets.all(AppTokens.space4),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(AppTokens.space2),
+                decoration: BoxDecoration(
+                  color: corStatus.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+                ),
+                child: Icon(
+                  cumpriu
+                      ? Icons.check_circle_outline_rounded
+                      : Icons.cancel_outlined,
+                  color: corStatus,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: AppTokens.space3),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            meta.nome,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTokens.titleSmall.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: colorScheme.onSurface,
+                            ),
+                          ),
+                        ),
+                        if (meta.ativa) ...[
+                          const SizedBox(width: AppTokens.space2),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppTokens.space2,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: colorScheme.primaryContainer,
+                              borderRadius:
+                                  BorderRadius.circular(AppTokens.radiusFull),
+                            ),
+                            child: Text(
+                              'Ativa',
+                              style: AppTokens.labelSmall.copyWith(
+                                color: colorScheme.onPrimaryContainer,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 9,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${AppFormatters.formatPeriod(meta.dataInicio, meta.dataFim)} • ${AppFormatters.formatCurrency(total)} de ${AppFormatters.formatCurrency(meta.valor)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTokens.bodySmall.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              PopupMenuButton<String>(
+                tooltip: 'Opções da meta',
+                icon: Icon(
+                  Icons.more_vert_rounded,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+                onSelected: (valor) {
+                  if (valor == 'ativar') onAtivar?.call();
+                  if (valor == 'editar') onEditar();
+                  if (valor == 'excluir') onExcluir();
+                },
+                itemBuilder: (context) => [
+                  if (onAtivar != null)
+                    const PopupMenuItem(
+                      value: 'ativar',
+                      child: Text('Tornar ativa'),
+                    ),
+                  const PopupMenuItem(
+                    value: 'editar',
+                    child: Text('Editar'),
+                  ),
+                  PopupMenuItem(
+                    value: 'excluir',
+                    child: Text(
+                      'Excluir',
+                      style: TextStyle(color: colorScheme.error),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

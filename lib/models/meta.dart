@@ -21,16 +21,19 @@ class Meta {
 
   factory Meta.fromMap(Map<String, dynamic> map) {
     return Meta(
-      id: map['id'],
-      valor: map['valor'],
-      nome: map['nome'],
-      dataInicio: DateTime.parse(map['data_inicio']),
-      dataFim: DateTime.parse(map['data_fim']),
+      id: map['id'] as String?,
+      valor: (map['valor'] as num?)?.toDouble() ?? 0.0,
+      nome: (map['nome'] ?? 'Meta') as String,
+      dataInicio:
+          DateTime.tryParse(map['data_inicio'] as String? ?? '') ??
+              DateTime.now(),
+      dataFim:
+          DateTime.tryParse(map['data_fim'] as String? ?? '') ?? DateTime.now(),
       tipo: TipoMeta.values.firstWhere(
         (e) => e.name == map['tipo'],
         orElse: () => TipoMeta.mensal,
       ),
-      ativa: map['ativa'] == 1,
+      ativa: map['ativa'] == 1 || map['ativa'] == true,
     );
   }
 
@@ -66,14 +69,28 @@ class Meta {
     );
   }
 
+  /// Considera o dia inteiro do início e do fim (inclusive).
   bool get isVigente {
-    final now = DateTime.now();
-    return now.isAfter(dataInicio) && now.isBefore(dataFim);
+    final agora = DateTime.now();
+    final inicio = DateTime(dataInicio.year, dataInicio.month, dataInicio.day);
+    final fim = DateTime(
+      dataFim.year,
+      dataFim.month,
+      dataFim.day,
+      23,
+      59,
+      59,
+      999,
+    );
+    return !agora.isBefore(inicio) && !agora.isAfter(fim);
   }
 
+  /// Dias de calendário até o fim da meta (0 se já terminou).
   int get diasRestantes {
-    final now = DateTime.now();
-    return dataFim.difference(now).inDays.clamp(0, 999);
+    final agora = DateTime.now();
+    final hoje = DateTime(agora.year, agora.month, agora.day);
+    final fim = DateTime(dataFim.year, dataFim.month, dataFim.day);
+    return fim.difference(hoje).inDays.clamp(0, 999);
   }
 }
 

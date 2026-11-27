@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'providers/financas_provider.dart';
 import 'theme/app_theme_v2.dart';
+import 'screens/ajustes_screen_v2.dart';
 import 'screens/home_screen_v2.dart';
 import 'screens/progresso_screen_v2.dart';
 
@@ -56,6 +57,7 @@ class _MainNavigationState extends State<MainNavigation> {
   final List<Widget> _screens = [
     const HomeScreenV2(),
     const ProgressoScreenV2(),
+    const AjustesScreenV2(),
   ];
 
   @override
@@ -102,6 +104,12 @@ class _MainNavigationState extends State<MainNavigation> {
               selectedIcon: Icon(Icons.flag_rounded),
               label: 'Progresso',
               tooltip: 'Metas e progresso',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.tune_outlined),
+              selectedIcon: Icon(Icons.tune_rounded),
+              label: 'Ajustes',
+              tooltip: 'Recorrências e backup',
             ),
           ],
         ),

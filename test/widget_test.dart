@@ -5,6 +5,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:provider/provider.dart';
 
 import 'package:financas_app/providers/financas_provider.dart';
+import 'package:financas_app/screens/ajustes_screen_v2.dart';
 import 'package:financas_app/screens/home_screen_v2.dart';
 import 'package:financas_app/screens/progresso_screen_v2.dart';
 import 'package:financas_app/theme/app_theme_v2.dart';
@@ -57,5 +58,17 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text('Progresso'), findsOneWidget);
+  });
+
+  testWidgets('Ajustes monta sem exceções', (tester) async {
+    tester.view.physicalSize = const Size(430, 932);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(_wrap(const AjustesScreenV2()));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Ajustes'), findsOneWidget);
   });
 }
